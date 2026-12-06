@@ -1,0 +1,102 @@
+{
+  "factory_industrial_installation": {
+    "bytes": 39256236,
+    "triangles": 977523
+  },
+  "installation": {
+    "high": {
+      "triangles": 163323,
+      "bytes": 2492548
+    },
+    "medium": {
+      "triangles": 53518,
+      "bytes": 729996
+    },
+    "low": {
+      "triangles": 22227,
+      "bytes": 307576
+    }
+  },
+  "factory_conveyer": {
+    "bytes": 2627424,
+    "triangles": 6689
+  },
+  "conveyor": {
+    "high": {
+      "triangles": 6689,
+      "bytes": 1195344
+    },
+    "medium": {
+      "triangles": 3829,
+      "bytes": 448360
+    },
+    "low": {
+      "triangles": 1914,
+      "bytes": 166408
+    }
+  },
+  "factory_robot": {
+    "bytes": 3942772,
+    "triangles": 12957
+  },
+  "robot": {
+    "high": {
+      "triangles": 12957,
+      "bytes": 2011108
+    },
+    "medium": {
+      "triangles": 6591,
+      "bytes": 647512
+    },
+    "low": {
+      "triangles": 2056,
+      "bytes": 241456
+    }
+  },
+  "factory_props": {
+    "bytes": 44661080,
+    "triangles": 101748
+  },
+  "crates": {
+    "high": {
+      "triangles": 192,
+      "bytes": 1200128
+    },
+    "medium": {
+      "triangles": 190,
+      "bytes": 547212
+    },
+    "low": {
+      "triangles": 166,
+      "bytes": 150540
+    }
+  },
+  "locker": {
+    "high": {
+      "triangles": 306,
+      "bytes": 366724
+    },
+    "medium": {
+      "triangles": 196,
+      "bytes": 114084
+    },
+    "low": {
+      "triangles": 192,
+      "bytes": 38736
+    }
+  },
+  "forklift": {
+    "high": {
+      "triangles": 4676,
+      "bytes": 1019996
+    },
+    "medium": {
+      "triangles": 2431,
+      "bytes": 295560
+    },
+    "low": {
+      "triangles": 701,
+      "bytes": 85608
+    }
+  }
+}

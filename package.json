@@ -1,0 +1,26 @@
+{
+  "name": "factory-twin",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {"node": ">=22.12"},
+  "scripts": {
+    "dev": "vite --host 0.0.0.0",
+    "build": "vite build",
+    "preview": "vite preview --host 0.0.0.0",
+    "assets": "node scripts/optimize-assets.mjs"
+  },
+  "dependencies": {
+    "lucide": "npm:lucide-static@0.468.0",
+    "navcat": "0.4.1",
+    "three": "0.186.1"
+  },
+  "devDependencies": {
+    "@gltf-transform/core": "4.5.0",
+    "@gltf-transform/extensions": "4.5.0",
+    "@gltf-transform/functions": "4.5.0",
+    "meshoptimizer": "1.0.1",
+    "sharp": "0.35.2",
+    "vite": "7.3.6"
+  }
+}
