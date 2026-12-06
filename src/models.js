@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { box } from './factory-shell.js';
@@ -6,6 +6,9 @@ import { box } from './factory-shell.js';
 const loader = new GLTFLoader().setMeshoptDecoder(MeshoptDecoder);
 const transfers = new Map();
 const levels = ['high', 'medium', 'low'];
+const scratchSize = new THREE.Vector3();
+const scratchCenter = new THREE.Vector3();
+const scratchDimensions = new THREE.Vector3();
 
 function getModel(id, level) {
   const file = `${id}-${level}.glb`;
@@ -37,12 +40,16 @@ function proxy(item) {
   return group;
 }
 
-export function makeEquipment(scene, item, invalidate, onAsset) {
+export function makeEquipment(scene, item, invalidate, onAsset, compile) {
   const root = new THREE.Group();
   root.position.set(item.x, 0, item.z);
   root.rotation.y = item.angle;
+  root.matrixAutoUpdate = false;
+  root.updateMatrix();
   scene.add(root);
   const placeholder = proxy(item);
+  placeholder.matrixAutoUpdate = false;
+  placeholder.updateMatrix();
   root.add(placeholder);
 
   const loaded = new Map();
@@ -51,7 +58,13 @@ export function makeEquipment(scene, item, invalidate, onAsset) {
   let visible;
 
   function showBest() {
-    const available = levels.slice(levels.indexOf(target)).find((level) => loaded.has(level));
+    let available;
+    for (let index = levels.indexOf(target); index < levels.length; index++) {
+      if (loaded.has(levels[index])) {
+        available = levels[index];
+        break;
+      }
+    }
     if (available === visible || !available) return;
     for (const [level, model] of loaded) model.visible = level === available;
     visible = available;
@@ -63,26 +76,31 @@ export function makeEquipment(scene, item, invalidate, onAsset) {
   function request(level) {
     if (loaded.has(level) || pending.has(level)) return;
     pending.add(level);
-    getModel(item.id, level).then(({ scene: template, bounds }) => {
+    getModel(item.id, level).then(async ({ scene: template, bounds }) => {
       const model = template.clone(true);
-      const size = bounds.getSize(new THREE.Vector3());
-      const center = bounds.getCenter(new THREE.Vector3());
-      const alternate = item.id === 'conveyor' && size.z > size.x;
+      bounds.getSize(scratchSize);
+      bounds.getCenter(scratchCenter);
+      const alternate = item.id === 'conveyor' && scratchSize.z > scratchSize.x;
       const rotate = alternate ? Math.PI / 2 : 0;
       const wrapper = new THREE.Group();
-      const dimensions = new THREE.Vector3(alternate ? size.z : size.x, size.y, alternate ? size.x : size.z);
+      scratchDimensions.set(alternate ? scratchSize.z : scratchSize.x, scratchSize.y, alternate ? scratchSize.x : scratchSize.z);
       const localWidth = item.id === 'locker' ? item.depth : item.width;
       const localDepth = item.id === 'locker' ? item.width : item.depth;
       const maxHeight = { installation: 6.1, conveyor: 3.2, robot: 3.65, crates: 2.1, locker: 2.2, forklift: 2.5 }[item.id];
-      const scale = Math.min(localWidth * .93 / dimensions.x, localDepth * .93 / dimensions.z, maxHeight / dimensions.y);
+      const scale = Math.min(localWidth * .93 / scratchDimensions.x, localDepth * .93 / scratchDimensions.z, maxHeight / scratchDimensions.y);
       const centered = new THREE.Group();
-      centered.position.set(-center.x, -bounds.min.y, -center.z);
+      centered.position.set(-scratchCenter.x, -bounds.min.y, -scratchCenter.z);
       centered.add(model);
+      centered.matrixAutoUpdate = false;
+      centered.updateMatrix();
       wrapper.rotation.y = rotate;
       wrapper.scale.setScalar(scale);
       wrapper.add(centered);
-      wrapper.visible = false;
+      wrapper.matrixAutoUpdate = false;
+      wrapper.updateMatrix();
       model.traverse((node) => {
+        node.matrixAutoUpdate = false;
+        node.updateMatrix();
         if (!node.isMesh) return;
         if (item.id === 'installation' && node.material.metalness > .6) {
           node.material = node.material.clone();
@@ -91,6 +109,9 @@ export function makeEquipment(scene, item, invalidate, onAsset) {
         node.castShadow = true;
         node.receiveShadow = true;
       });
+      wrapper.visible = true;
+      if (compile) await compile(wrapper);
+      wrapper.visible = false;
       root.add(wrapper);
       loaded.set(level, wrapper);
       showBest();

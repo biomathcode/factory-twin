@@ -321,7 +321,7 @@ render();
 getPath = buildNavigation();
 try {
   const { createFactoryScene } = await import('./scene.js');
-  scene = createFactoryScene(viewport, (success, settled, total) => {
+  scene = await createFactoryScene(viewport, (success, settled, total) => {
     loadedAssets += Number(success);
     if (settled === total) {
       $('#view-state').textContent = loadedAssets === total ? 'Model ready' : 'Some equipment is simplified';

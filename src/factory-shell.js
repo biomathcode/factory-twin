@@ -1,8 +1,9 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { equipment, stations } from './floor-plan.js';
 
 const unitBox = new THREE.BoxGeometry(1, 1, 1);
 const materials = new Map();
+const signGeometries = new Map();
 
 export function box(parent, color, x, y, z, width, height, depth, options = {}) {
   if (!materials.has(color)) materials.set(color, new THREE.MeshStandardMaterial({ color, roughness: .84 }));
@@ -11,6 +12,8 @@ export function box(parent, color, x, y, z, width, height, depth, options = {}) 
   mesh.scale.set(width, height, depth);
   mesh.castShadow = options.shadow ?? true;
   mesh.receiveShadow = options.shadow ?? true;
+  mesh.matrixAutoUpdate = false;
+  mesh.updateMatrix();
   parent.add(mesh);
   return mesh;
 }
@@ -28,6 +31,9 @@ function batchedBoxes(parent, color, entries, shadow = true) {
   });
   batch.castShadow = shadow;
   batch.receiveShadow = shadow;
+  batch.matrixAutoUpdate = false;
+  batch.updateMatrix();
+  batch.computeBoundingSphere();
   parent.add(batch);
 }
 
@@ -45,32 +51,42 @@ function sign(parent, text, color, background, width, x, y, z, rotation) {
   context.fillText(text, 256, 55);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(width, width * 104 / 512), new THREE.MeshBasicMaterial({
+  const height = width * 104 / 512;
+  const key = `${width}:${height}`;
+  if (!signGeometries.has(key)) signGeometries.set(key, new THREE.PlaneGeometry(width, height));
+  const mesh = new THREE.Mesh(signGeometries.get(key), new THREE.MeshBasicMaterial({
     map: texture, transparent: background === 'transparent', polygonOffset: true, polygonOffsetFactor: -1,
   }));
   mesh.position.set(x, y, z);
   mesh.rotation.x = rotation;
+  mesh.matrixAutoUpdate = false;
+  mesh.updateMatrix();
   parent.add(mesh);
 }
 
-function paintBay(parent, item) {
+function paintBay(parent, item, bayEdges) {
   const { x, z, width, depth, zone } = item;
-  const edge = '#b8a568';
-  for (const dz of [-depth / 2, depth / 2]) box(parent, edge, x, .025, z + dz, width, .012, .07, { shadow: false });
-  for (const dx of [-width / 2, width / 2]) box(parent, edge, x + dx, .025, z, .07, .012, depth, { shadow: false });
+  for (const dz of [-depth / 2, depth / 2]) bayEdges.push([x, .025, z + dz, width, .012, .07]);
+  for (const dx of [-width / 2, width / 2]) bayEdges.push([x + dx, .025, z, .07, .012, depth]);
   sign(parent, zone.toUpperCase(), '#e6e6d9', '#78878b', 3, x, .035, z + depth / 2 + .5, -Math.PI / 2);
 }
 
 export function makeFactoryShell(scene) {
   const shell = new THREE.Group();
+  shell.matrixAutoUpdate = false;
+  shell.updateMatrix();
   scene.add(shell);
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(230, 230), new THREE.MeshStandardMaterial({ color: '#dce4e7', roughness: 1 }));
   ground.rotation.x = -Math.PI / 2;
   ground.position.y = -.91;
   ground.receiveShadow = true;
+  ground.matrixAutoUpdate = false;
+  ground.updateMatrix();
   scene.add(ground);
   const grid = new THREE.GridHelper(180, 90, '#b9c7cd', '#cbd5d9');
   grid.position.y = -.895;
+  grid.matrixAutoUpdate = false;
+  grid.updateMatrix();
   scene.add(grid);
 
   box(shell, '#4e5d65', 0, -.49, 0, 30.5, .78, 22.5);
@@ -123,7 +139,9 @@ export function makeFactoryShell(scene) {
   batchedBoxes(shell, '#5b6f7b', beams);
   batchedBoxes(shell, '#f2efe2', lights, false);
 
-  for (const item of equipment) paintBay(shell, item);
+  const bayEdges = [];
+  for (const item of equipment) paintBay(shell, item, bayEdges);
+  batchedBoxes(shell, '#b8a568', bayEdges, false);
   const yellow = [];
   for (let z = -9.8; z < 10.6; z += .95) {
     yellow.push([-2.35, .022, z, .075, .012, .52], [1.35, .022, z, .075, .012, .52]);
@@ -151,6 +169,8 @@ export function makeFactoryShell(scene) {
   const extinguisher = new THREE.Mesh(new THREE.CylinderGeometry(.19, .19, .85, 14), new THREE.MeshStandardMaterial({ color: '#ce4631', roughness: .44 }));
   extinguisher.position.set(extX - .65, .57, extZ);
   extinguisher.castShadow = true;
+  extinguisher.matrixAutoUpdate = false;
+  extinguisher.updateMatrix();
   shell.add(extinguisher);
   box(shell, '#2f383a', extX - .65, 1.044, extZ, .31, .11, .14);
   box(shell, '#eee7d5', extX - .65, .64, extZ + .185, .20, .26, .025);

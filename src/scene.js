@@ -1,4 +1,4 @@
-import * as THREE from 'three';
+import * as THREE from 'three/webgpu';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { equipment, secondary, stations } from './floor-plan.js';
@@ -7,15 +7,20 @@ import { makeEquipment } from './models.js';
 
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
 const v3 = (point) => new THREE.Vector3(...point);
+const routeDashGeometry = new THREE.BoxGeometry(.24, .038, .105);
+const dashDummy = new THREE.Object3D();
+const focusDirection = new THREE.Vector3();
+const MAX_IN_FLIGHT_FRAMES = 2;
+const MAX_IN_FLIGHT_AGE_MS = 50;
 
-export function createFactoryScene(viewport, onAsset) {
-  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
+export async function createFactoryScene(viewport, onAsset) {
+  const renderer = new THREE.WebGPURenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
   renderer.domElement.setAttribute('aria-hidden', 'true');
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFShadowMap;
-  renderer.shadowMap.autoUpdate = false;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
   renderer.toneMappingExposure = 1.2;
+  await renderer.init();
   viewport.prepend(renderer.domElement);
 
   const scene = new THREE.Scene();
@@ -29,8 +34,12 @@ export function createFactoryScene(viewport, onAsset) {
   let timing = 0;
   let highlightedPin = '';
   let upgrading = false;
+  let lastTriangles = '';
+  let lastDrawCalls = '';
+  let lastLod = '';
   const allEquipment = [...equipment, ...secondary];
   const projected = new THREE.Vector3();
+  const inFlightSubmitTimes = [];
 
   const pmrem = new THREE.PMREMGenerator(renderer);
   const environment = new RoomEnvironment();
@@ -46,10 +55,13 @@ export function createFactoryScene(viewport, onAsset) {
   Object.assign(key.shadow.camera, { left: -23, right: 23, top: 21, bottom: -21, near: .5, far: 72 });
   key.shadow.normalBias = .045;
   key.shadow.bias = -.0004;
+  key.shadow.autoUpdate = false;
+  key.shadow.needsUpdate = true;
   scene.add(key);
   makeFactoryShell(scene);
   const assetCount = equipment.length + secondary.length;
   let settled = 0;
+  const compileObject = (object) => renderer.compileAsync(object, camera, scene);
   const models = allEquipment.map((item) => makeEquipment(scene, item, invalidate, (success) => {
     onAsset(success, ++settled, assetCount);
     if (settled === assetCount) {
@@ -57,7 +69,7 @@ export function createFactoryScene(viewport, onAsset) {
       if ('requestIdleCallback' in window) window.requestIdleCallback(promote, { timeout: 500 });
       else setTimeout(promote, 100);
     }
-  }));
+  }, compileObject));
 
   const controls = new OrbitControls(camera, renderer.domElement);
   controls.minZoom = .65;
@@ -71,13 +83,19 @@ export function createFactoryScene(viewport, onAsset) {
   const shadow = new THREE.Mesh(new THREE.CircleGeometry(.39, 20), new THREE.MeshBasicMaterial({ color: '#33484f', opacity: .28, transparent: true, depthWrite: false }));
   shadow.rotation.x = -Math.PI / 2;
   shadow.position.y = .031;
+  shadow.matrixAutoUpdate = false;
+  shadow.updateMatrix();
   avatar.add(shadow);
   const uniform = new THREE.MeshStandardMaterial({ color: '#f5ae49', roughness: .7 });
   const head = new THREE.Mesh(new THREE.SphereGeometry(.17, 12, 8), uniform);
   head.position.y = 1.55;
+  head.matrixAutoUpdate = false;
+  head.updateMatrix();
   avatar.add(head);
   const body = new THREE.Mesh(new THREE.CapsuleGeometry(.19, .42, 3, 9), uniform);
   body.position.y = 1.04;
+  body.matrixAutoUpdate = false;
+  body.updateMatrix();
   avatar.add(body);
   for (const x of [-.1, .1]) box(avatar, '#314d68', x, .4, 0, .14, .7, .19, { shadow: false });
   avatar.position.copy(v3(stations.start.position));
@@ -115,7 +133,7 @@ export function createFactoryScene(viewport, onAsset) {
     const station = stations[element.dataset.pin];
     const heights = { installation: 5.65, conveyor: 2.5, robot: 3.8, crates: 2.15 };
     const anchor = item ? new THREE.Vector3(item.x, heights[item.id], item.z) : v3(station.position).setY(1.05);
-    return { element, anchor, station: Boolean(station) };
+    return { element, anchor, station: Boolean(station), lastHidden: element.hidden, lastLeft: '', lastTop: '' };
   });
   let route;
   let travel;
@@ -123,12 +141,16 @@ export function createFactoryScene(viewport, onAsset) {
   const routeMaterial = new THREE.MeshBasicMaterial({ color: '#1497ba' });
 
   function invalidate(shadowUpdate = false) {
-    if (shadowUpdate) renderer.shadowMap.needsUpdate = true;
+    if (shadowUpdate) key.shadow.needsUpdate = true;
     if (!frame && !document.hidden) frame = requestAnimationFrame(draw);
   }
 
   function draw(now) {
     frame = 0;
+    if (inFlightSubmitTimes.length >= MAX_IN_FLIGHT_FRAMES && (now - inFlightSubmitTimes[0]) >= MAX_IN_FLIGHT_AGE_MS) {
+      invalidate();
+      return;
+    }
     const dt = Math.min((now - last) / 1000 || 0, .05);
     last = now;
     timing += dt;
@@ -159,16 +181,50 @@ export function createFactoryScene(viewport, onAsset) {
       });
     }
     renderer.render(scene, camera);
-    viewport.dataset.triangles = renderer.info.render.triangles;
-    viewport.dataset.drawCalls = renderer.info.render.calls;
-    viewport.dataset.lod = models.map(({ id, level }) => id + ':' + level).join(',');
-    for (const { element, anchor, station } of pins) {
+    const queue = renderer.backend.device?.queue;
+    if (queue) {
+      inFlightSubmitTimes.push(now);
+      queue.onSubmittedWorkDone().then(() => {
+        inFlightSubmitTimes.shift();
+      }).catch(() => {
+        inFlightSubmitTimes.length = 0;
+      });
+    }
+    const triangles = String(renderer.info.render.triangles);
+    if (triangles !== lastTriangles) {
+      viewport.dataset.triangles = triangles;
+      lastTriangles = triangles;
+    }
+    const drawCalls = String(renderer.info.render.calls);
+    if (drawCalls !== lastDrawCalls) {
+      viewport.dataset.drawCalls = drawCalls;
+      lastDrawCalls = drawCalls;
+    }
+    const lod = models.map(({ id, level }) => id + ':' + level).join(',');
+    if (lod !== lastLod) {
+      viewport.dataset.lod = lod;
+      lastLod = lod;
+    }
+    for (const pin of pins) {
+      const { element, anchor, station } = pin;
       projected.copy(anchor).project(camera);
       const inFrame = Math.abs(projected.x) < .98 && Math.abs(projected.y) < .92;
-      element.hidden = !inFrame || (station ? element.dataset.pin !== highlightedPin : Boolean(highlightedPin));
-      if (!element.hidden) {
-        element.style.left = `${(projected.x * .5 + .5) * 100}%`;
-        element.style.top = `${(-projected.y * .5 + .5) * 100}%`;
+      const hidden = !inFrame || (station ? element.dataset.pin !== highlightedPin : Boolean(highlightedPin));
+      if (hidden !== pin.lastHidden) {
+        element.hidden = hidden;
+        pin.lastHidden = hidden;
+      }
+      if (!hidden) {
+        const left = `${(projected.x * .5 + .5) * 100}%`;
+        const top = `${(-projected.y * .5 + .5) * 100}%`;
+        if (left !== pin.lastLeft) {
+          element.style.left = left;
+          pin.lastLeft = left;
+        }
+        if (top !== pin.lastTop) {
+          element.style.top = top;
+          pin.lastTop = top;
+        }
       }
     }
     if (travel || (hazard.visible && !reducedMotion.matches)) invalidate();
@@ -209,13 +265,21 @@ export function createFactoryScene(viewport, onAsset) {
 
   function clearRoute() {
     if (!route) return;
-    for (const mesh of route.children) mesh.geometry.dispose();
+    route.dispose();
     scene.remove(route);
     route = undefined;
   }
 
   view('orbit');
   resize();
+  avatar.visible = true;
+  marker.visible = true;
+  hazard.visible = true;
+  await renderer.compileAsync(scene, camera);
+  avatar.visible = false;
+  marker.visible = false;
+  hazard.visible = false;
+
   return {
     view,
     zoom(factor) {
@@ -224,9 +288,9 @@ export function createFactoryScene(viewport, onAsset) {
       invalidate();
     },
     focus(item) {
-      const direction = camera.position.clone().sub(controls.target);
+      focusDirection.subVectors(camera.position, controls.target);
       controls.target.set(item.x, 1.4, item.z);
-      camera.position.copy(controls.target).add(direction);
+      camera.position.copy(controls.target).add(focusDirection);
       camera.zoom = 2.05;
       camera.updateProjectionMatrix();
       controls.update();
@@ -235,6 +299,7 @@ export function createFactoryScene(viewport, onAsset) {
     quality(value) {
       quality = value;
       renderer.shadowMap.enabled = value !== 'economy';
+      if (renderer.shadowMap.enabled) key.shadow.needsUpdate = true;
       resize();
     },
     highlight(station) {
@@ -272,19 +337,27 @@ export function createFactoryScene(viewport, onAsset) {
     },
     travel(points) {
       clearRoute();
-      route = new THREE.Group();
+      const dashMatrices = [];
       for (let index = 1; index < points.length; index++) {
         const a = v3(points[index - 1]).setY(.06);
         const b = v3(points[index]).setY(.06);
         const distance = a.distanceTo(b);
         const dashCount = Math.ceil(distance / .52);
+        const yaw = -Math.atan2(b.z - a.z, b.x - a.x);
         for (let dash = 0; dash < dashCount; dash++) {
-          const cap = new THREE.Mesh(new THREE.BoxGeometry(.24, .038, .105), routeMaterial);
-          cap.position.copy(a).lerp(b, (dash + .5) / dashCount);
-          cap.rotation.y = -Math.atan2(b.z - a.z, b.x - a.x);
-          route.add(cap);
+          dashDummy.position.copy(a).lerp(b, (dash + .5) / dashCount);
+          dashDummy.rotation.set(0, yaw, 0);
+          dashDummy.updateMatrix();
+          dashMatrices.push(dashDummy.matrix.clone());
         }
       }
+      route = new THREE.InstancedMesh(routeDashGeometry, routeMaterial, dashMatrices.length);
+      for (let index = 0; index < dashMatrices.length; index++) {
+        route.setMatrixAt(index, dashMatrices[index]);
+      }
+      route.matrixAutoUpdate = false;
+      route.updateMatrix();
+      route.computeBoundingSphere();
       route.visible = routeVisible;
       scene.add(route);
       invalidate();

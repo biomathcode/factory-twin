@@ -10,10 +10,32 @@ if (site) {
 }
 const xml = (value) => value.replaceAll('&', '&amp;').replaceAll('"', '&quot;')
   .replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+const jsonForHtml = (value) => JSON.stringify(value)
+  .replaceAll('<', '\\u003c')
+  .replaceAll('>', '\\u003e')
+  .replaceAll('&', '\\u0026')
+  .replaceAll('\u2028', '\\u2028')
+  .replaceAll('\u2029', '\\u2029');
 const description = 'Explore an interactive factory and practice fire extinguisher use and emergency evacuation.';
 
 export default defineConfig({
   base: site?.pathname ?? './',
+  resolve: {
+    alias: [
+      { find: /^three$/, replacement: 'three/webgpu' },
+    ],
+  },
+  build: {
+    rollupOptions: {
+      output: {
+        onlyExplicitManualChunks: true,
+        manualChunks(id) {
+          if (id.endsWith('/three/build/three.core.js')) return 'three-core';
+          if (id.endsWith('/three/build/three.webgpu.js') || id.endsWith('/three/build/three.tsl.js')) return 'three-webgpu';
+        },
+      },
+    },
+  },
   plugins: [{
     name: 'factory-site-metadata',
     transformIndexHtml(html) {
@@ -25,7 +47,7 @@ export default defineConfig({
         description,
         applicationCategory: 'EducationalApplication',
         operatingSystem: 'Any',
-        browserRequirements: 'Modern web browser with JavaScript. WebGL 2 is required for the 3D viewer.',
+        browserRequirements: 'Modern web browser with JavaScript. WebGPU or WebGL 2 is required for the 3D viewer.',
         inLanguage: 'en',
         ...(site ? { url: site.href, image } : {}),
       };
@@ -40,7 +62,8 @@ export default defineConfig({
         '<meta name="twitter:image:alt" content="Isometric view of the Factory Twin production floor">',
         '<meta name="robots" content="index,follow">',
       ] : [];
-      metadata.push(`<script type="application/ld+json">${JSON.stringify(application).replaceAll('<', '\\u003c')}</script>`);
+      const jsonLd = jsonForHtml(application);
+      metadata.push(`<script type="application/ld+json">${jsonLd}</script>`);
       return html.replace('<!-- SITE_METADATA -->', metadata.join('\n    '));
     },
     generateBundle() {
