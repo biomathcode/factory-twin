@@ -2,6 +2,8 @@
 
 [Open the simulation](https://biomathcode.github.io/factory-twin/)
 
+![Factory Twin 3D Fire Safety Training](docs/preview.png)
+
 Factory Twin is a browser-based 3D factory digital twin for rehearsing workplace fire safety decisions, the PASS extinguisher technique, and emergency evacuation routes.
 
 ## Training modules
